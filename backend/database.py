@@ -360,11 +360,11 @@ def init_db():
 def seed_data(conn):
     cursor = conn.cursor()
 
-    # Seed Contacts (Clientes) with explicit IDs
+    # Seed Contacts (Clientes) with explicit IDs (balances start at 0)
     contacts = [
-        (1, "RIPCONCIV CONSTRUCTORA", "1791234567001", "Av. Amazonas y Eloy Alfaro, Quito", "02-2900-100", "facturacion@ripconciv.com", 50000.0, 12450.0),
-        (2, "PROMOTORA Y PROYECTOS URBAN – PROJECT S.A. (MODENA)", "0993123456001", "Km 2.5 Av. Samborondón, Guayaquil", "04-2099-200", "pagos@modena.com.ec", 100000.0, 21500.0),
-        (3, "HYDRIAPAC S.A.", "0998765432001", "Km 14.5 Vía a la Costa, Guayaquil", "04-2899-300", "contabilidad@hydriapac.com", 80000.0, 2784.0)
+        (1, "RIPCONCIV CONSTRUCTORA", "1791234567001", "Av. Amazonas y Eloy Alfaro, Quito", "02-2900-100", "facturacion@ripconciv.com", 50000.0, 0.0),
+        (2, "PROMOTORA Y PROYECTOS URBAN – PROJECT S.A. (MODENA)", "0993123456001", "Km 2.5 Av. Samborondón, Guayaquil", "04-2099-200", "pagos@modena.com.ec", 100000.0, 0.0),
+        (3, "HYDRIAPAC S.A.", "0998765432001", "Km 14.5 Vía a la Costa, Guayaquil", "04-2899-300", "contabilidad@hydriapac.com", 80000.0, 0.0)
     ]
     cursor.executemany("""
     INSERT OR IGNORE INTO contacts (id, name, ruc, address, phone, email, credit_limit, current_balance)
@@ -415,55 +415,7 @@ def seed_data(conn):
     VALUES (?, ?, ?, ?, ?, ?)
     """, machinery)
 
-    # Seed Initial Invoices with explicit IDs
-    invoices = [
-        (1, 2, "2026-06-19", 21500.0, 15.0, 3225.0, 0.0, 0.0, 24725.0, "Aprobada", "Autorizada", "No Pagada", 0.0, 24725.0, "1906202601099312345600120010010000000011234567819"),
-        (2, 1, "2026-06-23", 6000.0, 15.0, 900.0, 120.0, 270.0, 6510.0, "Aprobada", "Autorizada", "Pago Parcial", 3000.0, 3510.0, "2306202601179123456700120010010000000021234567814")
-    ]
-    cursor.executemany("""
-    INSERT OR IGNORE INTO invoices (id, client_id, invoice_date, subtotal, iva_percentage, iva, withholding_rent, withholding_iva, total, approval_status, sri_status, payment_status, amount_paid, amount_pending, sri_access_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, invoices)
-
-    # Seed Work Guides (existing guides, some linked to above invoices, some unbilled)
-    guides_hydriapac = [
-        ("38606", "2026-06-22", "SUB BASE Posorja", 14.0, "M3", "POSORJA", 3, "PBL-3806", 5, 3, 1, 0.0, "Pendiente", None),
-        ("2487", "2026-06-23", "ALQUILER RETROEXCAVADORA Camp. Sur", 9.0, "HORA", "CAMP. SUR", 3, "RETROEXCAVADORA CASE #1", 6, 2, 1, 9.0, "Pendiente", None),
-        ("38462", "2026-06-23", "PIEDRA 3/4 Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GSI-3442", 3, 1, 1, 0.0, "Pendiente", None),
-        ("35150", "2026-06-23", "SUB BASE Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 5, 3, 1, 0.0, "Pendiente", None),
-        ("38466", "2026-06-24", "CASCAJO Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GSI-3442", 8, 1, 1, 0.0, "Pendiente", None),
-        ("38467", "2026-06-24", "ARENA GRUESA Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GSI-3442", 9, 1, 1, 0.0, "Pendiente", None),
-        ("38468", "2026-06-24", "PIEDRA 3/4 Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GSI-3442", 3, 1, 1, 0.0, "Pendiente", None),
-        ("J.DEERE", "2026-06-25", "ALQUILER RETROEXCAVADORA Camp. Sur", 8.0, "HORA", "CAMP. SUR", 3, "RETROEXCAVADORA CASE #1", 6, 2, 1, 8.0, "Pendiente", None),
-        ("38572", "2026-06-25", "CASCAJO Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 8, 3, 1, 0.0, "Pendiente", None),
-        ("38573", "2026-06-25", "SUB BASE Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 5, 3, 1, 0.0, "Pendiente", None),
-        ("34960", "2026-06-26", "CASCAJO Sani Aurora", 14.0, "M3", "SANI AURORA", 3, "ESI-3413", 8, 1, 1, 0.0, "Pendiente", None),
-        ("38579", "2026-06-26", "DESALOJO Sani Aurora", 1.0, "VIAJE", "SANI AURORA", 3, "GRD-0900", 10, 3, 1, 1.5, "Pendiente", None),
-        ("38578", "2026-06-26", "ARENA GRUESA Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 9, 3, 1, 0.0, "Pendiente", None),
-        ("38576", "2026-06-26", "CASCAJO Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 8, 3, 1, 0.0, "Pendiente", None),
-        ("38577", "2026-06-26", "DESALOJO Camp. Sur", 1.0, "VIAJE", "CAMP. SUR", 3, "GRD-0900", 10, 3, 1, 1.5, "Pendiente", None),
-        ("38580", "2026-06-26", "PIEDRA 3/4 Camp. Sur", 14.0, "M3", "CAMP. SUR", 3, "GRD-0900", 3, 3, 1, 0.0, "Pendiente", None)
-    ]
-
-    guides_ripconciv = [
-        ("1722", "2026-06-02", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 10.5, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 10.5, "Facturado", 2),
-        ("1723", "2026-06-03", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 9.5, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 9.5, "Facturado", 2),
-        ("1724", "2026-06-04", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 9.0, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 9.0, "Facturado", 2),
-        ("1725", "2026-06-05", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 10.0, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 10.0, "Facturado", 2),
-        ("1726", "2026-06-06", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 5.0, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 5.0, "Facturado", 2),
-        ("1728", "2026-06-08", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 7.0, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 7.0, "Pendiente", None),
-        ("1730", "2026-06-10", "ALQUILER EXCAVADORA HYUNDAI 215L Bosquira", 14.0, "HORA", "BOSQUIRA", 1, "EXCAVADORA HYUNDAI 215L #1", 7, 2, 1, 14.0, "Pendiente", None)
-    ]
-
-    all_guides = guides_hydriapac + guides_ripconciv
-    
-    for g in all_guides:
-        cursor.execute("""
-        INSERT OR IGNORE INTO work_guides (guide_number, guide_date, description, quantity, unit, project, contact_id, plate_code, product_id, driver_id, signature_detected, hours_worked, billing_status, invoice_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, g)
-
-    # Seed Users
+    # Seed Users (keep login accounts available)
     users = [
         ("admin", "admin123", "Admin"),
         ("supervisor", "super123", "Supervisor"),
@@ -474,25 +426,19 @@ def seed_data(conn):
     VALUES (?, ?, ?)
     """, users)
 
-    # Seed Schedules (Demo data for July 2026)
-    cursor.execute("SELECT COUNT(*) FROM schedules")
-    if cursor.fetchone()[0] == 0:
-        schedules = [
-            (1, "ESI-3413", "2026-07-05", "2026-07-08", 8.0, "AURORA", 1, "Desalojo de material en obra Aurora"),
-            (2, "XBP-719", "2026-07-10", "2026-07-12", 6.5, "CAMP. SUR", 3, "Carga y acarreo de sub-base"),
-            (3, "GRD-0900", "2026-07-15", "2026-07-15", 9.0, "ESPOL", 2, "Carga de arena gruesa")
-        ]
-        cursor.executemany("""
-        INSERT INTO schedules (driver_id, plate_code, start_date, end_date, planned_hours, project, contact_id, description)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, schedules)
-
-    # Update PostgreSQL serial sequences to match max explicit IDs
+    # Update PostgreSQL serial sequences safely (handles both empty and populated tables)
     if isinstance(conn, PostgresConnectionWrapper):
-        cursor.execute("SELECT setval('contacts_id_seq', (SELECT MAX(id) FROM contacts));")
-        cursor.execute("SELECT setval('drivers_id_seq', (SELECT MAX(id) FROM drivers));")
-        cursor.execute("SELECT setval('products_id_seq', (SELECT MAX(id) FROM products));")
-        cursor.execute("SELECT setval('invoices_id_seq', (SELECT MAX(id) FROM invoices));")
+        for seq_name, tbl_name in [
+            ("contacts_id_seq", "contacts"),
+            ("drivers_id_seq", "drivers"),
+            ("products_id_seq", "products"),
+            ("invoices_id_seq", "invoices"),
+            ("work_guides_id_seq", "work_guides"),
+            ("schedules_id_seq", "schedules"),
+        ]:
+            cursor.execute(
+                f"SELECT setval('{seq_name}', COALESCE((SELECT MAX(id) FROM {tbl_name}), 1), (SELECT COUNT(*) > 0 FROM {tbl_name}));"
+            )
 
     conn.commit()
 
