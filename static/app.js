@@ -2,9 +2,7 @@
 // Transjulcamp Frontend Application Logic
 // ==========================================================================
 
-const API_BASE = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "/api"
-    : "https://transjulcamp.onrender.com/api";
+const API_BASE = "/api";
 
 // App State
 let state = {

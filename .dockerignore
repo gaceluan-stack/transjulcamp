@@ -1,0 +1,17 @@
+.git
+.github
+.netlify
+.env
+.vscode
+.idea
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.log
+*.bat
+db/
+uploads/
+imagenes y facturas/
+test_backend.py
+node_modules/

@@ -1,6 +1,9 @@
 import os
+import logging
 import sqlite3
 import psycopg2
+
+logger = logging.getLogger("transjulcamp.database")
 
 # Try loading from local .env if it exists
 if os.path.exists(".env"):
@@ -157,13 +160,13 @@ class PostgresConnectionWrapper:
 DATABASE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "db", "transjulcamp.db")
 
 def get_connection():
-    supabase_url = os.getenv("SUPABASE_DB_URL")
-    if supabase_url:
+    db_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+    if db_url:
         try:
-            conn = psycopg2.connect(supabase_url)
+            conn = psycopg2.connect(db_url, connect_timeout=5)
             return PostgresConnectionWrapper(conn)
         except Exception as e:
-            print(f"Advertencia: No se pudo conectar a Supabase ({e}). Usando base de datos SQLite local...")
+            print(f"Advertencia: No se pudo conectar a PostgreSQL ({e}). Usando base de datos SQLite local...")
     
     db_dir = os.path.dirname(DATABASE_PATH)
     if not os.path.exists(db_dir):
@@ -337,15 +340,18 @@ def init_db():
         except Exception as e:
             logger.error(f"Error creating index {idx_name}: {e}")
 
-    # 10. Enable Row Level Security (RLS) for Supabase Security Advisor compliance
-    tables = ["drivers", "machinery", "contacts", "invoices", "work_guides", "products", "users", "schedules"]
-    for table in tables:
-        try:
-            cursor.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;")
-        except Exception:
-            pass  # SQLite ignores RLS or table already enabled
-
     conn.commit()
+
+    # 10. Enable Row Level Security (RLS) on PostgreSQL
+    if isinstance(conn, PostgresConnectionWrapper):
+        tables = ["drivers", "machinery", "contacts", "invoices", "work_guides", "products", "users", "schedules"]
+        for table in tables:
+            try:
+                cursor.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+
     seed_data(conn)
     conn.close()
     print("Database initialized successfully.")
