@@ -118,6 +118,60 @@ class PaymentSchema(BaseModel):
     withholding_rent: float = 0.0
     withholding_iva: float = 0.0
 
+class RoleSchema(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    can_dashboard: bool = True
+    can_ocr: bool = True
+    can_planning: bool = True
+    can_reports: bool = True
+    can_approvals: bool = False
+    can_sri: bool = False
+    can_collections: bool = False
+    can_catalogues: bool = False
+    can_infra: bool = False
+
+class UserCreateSchema(BaseModel):
+    username: str
+    password: str
+    role: str
+
+class UserUpdateSchema(BaseModel):
+    username: str
+    role: str
+    password: Optional[str] = ""
+
+PERMISSION_FIELDS = [
+    "can_dashboard",
+    "can_ocr",
+    "can_planning",
+    "can_reports",
+    "can_approvals",
+    "can_sri",
+    "can_collections",
+    "can_catalogues",
+    "can_infra",
+]
+
+def _get_role_permissions(cursor, role_name: str):
+    cursor.execute("SELECT * FROM roles WHERE name = ?", (role_name,))
+    role_row = cursor.fetchone()
+    if role_row:
+        return {field: bool(role_row[field]) for field in PERMISSION_FIELDS}
+    if role_name == "Admin":
+        return {field: True for field in PERMISSION_FIELDS}
+    return {
+        "can_dashboard": True,
+        "can_ocr": True,
+        "can_planning": True,
+        "can_reports": True,
+        "can_approvals": role_name == "Supervisor",
+        "can_sri": role_name == "Facturador",
+        "can_collections": role_name == "Facturador",
+        "can_catalogues": False,
+        "can_infra": False,
+    }
+
 # Security Middleware and Roles Check
 @app.middleware("http")
 async def db_session_middleware(request: Request, call_next):
@@ -133,29 +187,45 @@ async def db_session_middleware(request: Request, call_next):
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=401, content={"detail": "Token de sesión inválido."})
             
-        parts = token.replace("mock-token-", "").split("-")
-        if len(parts) != 2:
+        raw_payload = token[len("mock-token-"):]
+        if "::" in raw_payload:
+            parts = raw_payload.split("::", 1)
+        else:
+            parts = raw_payload.split("-", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1]:
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=401, content={"detail": "Token corrupto."})
             
         username, role = parts[0], parts[1]
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM users WHERE username = ? AND role = ?", (username, role))
-        user = cursor.fetchone()
-        conn.close()
-        
-        if not user:
-            from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=401, content={"detail": "Usuario no encontrado o rol incorrecto."})
+        try:
+            cursor.execute("SELECT * FROM users WHERE username = ? AND role = ?", (username, role))
+            user = cursor.fetchone()
+            if not user:
+                from fastapi.responses import JSONResponse
+                return JSONResponse(status_code=401, content={"detail": "Usuario no encontrado o rol incorrecto."})
+            perms = _get_role_permissions(cursor, user["role"])
+        finally:
+            conn.close()
             
-        request.state.user = {"username": user["username"], "role": user["role"]}
+        request.state.user = {
+            "id": user["id"],
+            "username": user["username"],
+            "role": user["role"],
+            "permissions": perms,
+        }
         
-        # Enforce Role-Based Access Control (RBAC)
+        # Enforce Dynamic Role-Based Access Control (RBAC)
         role = user["role"]
         method = request.method
-        
-        # 1. Block catalog modifications for Supervisor and Facturador (only Admin allowed)
+
+        # 0. Block Users & Roles management unless can_catalogues or Admin
+        if (path.startswith("/api/users") or path.startswith("/api/roles")) and not (perms.get("can_catalogues") or role == "Admin"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Permisos insuficientes para gestionar usuarios y roles."})
+
+        # 1. Block catalog modifications unless can_catalogues
         is_catalog_write = False
         catalog_paths = ["/api/contacts", "/api/drivers", "/api/machinery", "/api/products"]
         for cp in catalog_paths:
@@ -164,29 +234,29 @@ async def db_session_middleware(request: Request, call_next):
                     is_catalog_write = True
                     break
                     
-        if is_catalog_write and role != "Admin":
+        if is_catalog_write and not (perms.get("can_catalogues") or role == "Admin"):
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Permisos insuficientes (Solo Admin)."})
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Permisos insuficientes para modificar catálogos."})
             
-        # 2. Block payment (Cobros) for Supervisor
-        if path.startswith("/api/invoices/") and path.endswith("/pay") and role == "Supervisor":
+        # 2. Block payment (Cobros) unless can_collections
+        if path.startswith("/api/invoices/") and path.endswith("/pay") and not perms.get("can_collections"):
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Supervisor no puede registrar cobros."})
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Su rol no tiene permiso para registrar cobros."})
             
-        # 3. Block status updates (Approvals) for Facturador
-        if path.startswith("/api/invoices/") and path.endswith("/status") and role == "Facturador":
+        # 3. Block status updates (Approvals) unless can_approvals
+        if path.startswith("/api/invoices/") and path.endswith("/status") and not perms.get("can_approvals"):
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Facturador no puede aprobar/rechazar facturas."})
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Su rol no tiene permiso para aprobar/rechazar facturas."})
             
-        # 4. Block SRI emissions for Supervisor
-        if path.startswith("/api/invoices/") and path.endswith("/emit-sri") and role == "Supervisor":
+        # 4. Block SRI emissions unless can_sri
+        if path.startswith("/api/invoices/") and path.endswith("/emit-sri") and not perms.get("can_sri"):
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Supervisor no puede emitir al SRI."})
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Su rol no tiene permiso para emitir al SRI."})
 
-        # 5. Block infrastructure & cloud monitoring endpoints for non-Admin
-        if path.startswith("/api/infra") and role != "Admin":
+        # 5. Block infrastructure & cloud monitoring endpoints unless can_infra or Admin
+        if path.startswith("/api/infra") and not (perms.get("can_infra") or role == "Admin"):
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Solo Admin puede acceder a Infraestructura."})
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Solo usuarios autorizados pueden acceder a Infraestructura."})
 
     response = await call_next(request)
     return response
@@ -212,19 +282,236 @@ def health_check():
 def login(payload: LoginSchema):
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE username = ? AND password = ?", (payload.username, payload.password))
-    user = cursor.fetchone()
-    conn.close()
-    
-    if not user:
-        raise HTTPException(status_code=400, detail="Usuario o contraseña incorrectos.")
+    try:
+        cursor.execute("SELECT * FROM users WHERE username = ? AND password = ?", (payload.username.strip(), payload.password))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=400, detail="Usuario o contraseña incorrectos.")
+        perms = _get_role_permissions(cursor, user["role"])
+    finally:
+        conn.close()
         
-    token = f"mock-token-{user['username']}-{user['role']}"
+    token = f"mock-token-{user['username']}::{user['role']}"
     return {
         "token": token,
         "username": user["username"],
-        "role": user["role"]
+        "role": user["role"],
+        "permissions": perms,
     }
+
+
+# --- USERS & ROLES CRUD ---
+
+@app.get("/api/users")
+def get_users():
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT id, username, role FROM users ORDER BY id ASC")
+        return [to_dict(r) for r in cursor.fetchall()]
+    finally:
+        conn.close()
+
+@app.post("/api/users")
+def create_user(u: UserCreateSchema):
+    username = u.username.strip()
+    role_name = u.role.strip()
+    if not username or not u.password:
+        raise HTTPException(status_code=400, detail="Usuario y contraseña obligatorios.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT name FROM roles WHERE name = ?", (role_name,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=400, detail=f"El rol '{role_name}' no existe.")
+        cursor.execute("INSERT INTO users (username, password, role) VALUES (?, ?, ?)", (username, u.password, role_name))
+        conn.commit()
+        return {"id": cursor.lastrowid, "username": username, "role": role_name}
+    except DBIntegrityError:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="Ya existe un usuario con ese nombre.")
+    finally:
+        conn.close()
+
+@app.put("/api/users/{id}")
+def update_user(id: int, u: UserUpdateSchema):
+    username = u.username.strip()
+    role_name = u.role.strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="El nombre de usuario es obligatorio.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM users WHERE id = ?", (id,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+
+        cursor.execute("SELECT name FROM roles WHERE name = ?", (role_name,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=400, detail=f"El rol '{role_name}' no existe.")
+
+        if existing["role"] == "Admin" and role_name != "Admin":
+            cursor.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'Admin'")
+            if int(cursor.fetchone()["cnt"] or 0) <= 1:
+                raise HTTPException(status_code=400, detail="Debe existir al menos un usuario con rol Admin.")
+
+        if u.password and u.password.strip():
+            cursor.execute("UPDATE users SET username = ?, password = ?, role = ? WHERE id = ?", (username, u.password, role_name, id))
+        else:
+            cursor.execute("UPDATE users SET username = ?, role = ? WHERE id = ?", (username, role_name, id))
+        conn.commit()
+        return {"id": id, "username": username, "role": role_name}
+    except DBIntegrityError:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="Ya existe otro usuario con ese nombre.")
+    finally:
+        conn.close()
+
+@app.delete("/api/users/{id}")
+def delete_user(id: int, request: Request):
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM users WHERE id = ?", (id,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+
+        current_username = getattr(request.state, "user", {}).get("username")
+        if existing["username"] == current_username:
+            raise HTTPException(status_code=400, detail="No puedes eliminar el usuario con el que tienes sesión abierta.")
+
+        if existing["role"] == "Admin":
+            cursor.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'Admin'")
+            if int(cursor.fetchone()["cnt"] or 0) <= 1:
+                raise HTTPException(status_code=400, detail="No se puede eliminar el último usuario Admin.")
+
+        cursor.execute("DELETE FROM users WHERE id = ?", (id,))
+        conn.commit()
+        return {"message": "Usuario eliminado correctamente."}
+    finally:
+        conn.close()
+
+@app.get("/api/roles")
+def get_roles():
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM roles ORDER BY id ASC")
+        rows = cursor.fetchall()
+        result = []
+        for r in rows:
+            item = to_dict(r)
+            for field in PERMISSION_FIELDS:
+                item[field] = bool(item[field])
+            cursor.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = ?", (item["name"],))
+            item["user_count"] = int(cursor.fetchone()["cnt"] or 0)
+            result.append(item)
+        return result
+    finally:
+        conn.close()
+
+@app.post("/api/roles")
+def create_role(r: RoleSchema):
+    role_name = r.name.strip()
+    if not role_name:
+        raise HTTPException(status_code=400, detail="El nombre del rol es obligatorio.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO roles (name, description, can_dashboard, can_ocr, can_planning, can_reports, can_approvals, can_sri, can_collections, can_catalogues, can_infra)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            role_name,
+            (r.description or "").strip(),
+            1 if r.can_dashboard else 0,
+            1 if r.can_ocr else 0,
+            1 if r.can_planning else 0,
+            1 if r.can_reports else 0,
+            1 if r.can_approvals else 0,
+            1 if r.can_sri else 0,
+            1 if r.can_collections else 0,
+            1 if r.can_catalogues else 0,
+            1 if r.can_infra else 0,
+        ))
+        conn.commit()
+        return {"id": cursor.lastrowid, "name": role_name}
+    except DBIntegrityError:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="Ya existe un rol con ese nombre.")
+    finally:
+        conn.close()
+
+@app.put("/api/roles/{id}")
+def update_role(id: int, r: RoleSchema):
+    new_name = r.name.strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="El nombre del rol es obligatorio.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM roles WHERE id = ?", (id,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Rol no encontrado.")
+
+        old_name = existing["name"]
+        can_catalogues = 1 if (r.can_catalogues or old_name == "Admin") else 0
+        can_infra = 1 if (r.can_infra or old_name == "Admin") else 0
+        if old_name == "Admin" and new_name != "Admin":
+            raise HTTPException(status_code=400, detail="No se puede cambiar el nombre del rol principal Admin.")
+
+        cursor.execute("""
+            UPDATE roles
+            SET name = ?, description = ?, can_dashboard = ?, can_ocr = ?, can_planning = ?, can_reports = ?,
+                can_approvals = ?, can_sri = ?, can_collections = ?, can_catalogues = ?, can_infra = ?
+            WHERE id = ?
+        """, (
+            new_name,
+            (r.description or "").strip(),
+            1 if r.can_dashboard else 0,
+            1 if r.can_ocr else 0,
+            1 if r.can_planning else 0,
+            1 if r.can_reports else 0,
+            1 if r.can_approvals else 0,
+            1 if r.can_sri else 0,
+            1 if r.can_collections else 0,
+            can_catalogues,
+            can_infra,
+            id,
+        ))
+        if old_name != new_name:
+            cursor.execute("UPDATE users SET role = ? WHERE role = ?", (new_name, old_name))
+        conn.commit()
+        return {"id": id, "name": new_name}
+    except DBIntegrityError:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="Ya existe otro rol con ese nombre.")
+    finally:
+        conn.close()
+
+@app.delete("/api/roles/{id}")
+def delete_role(id: int):
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM roles WHERE id = ?", (id,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Rol no encontrado.")
+        if existing["name"] == "Admin":
+            raise HTTPException(status_code=400, detail="No se puede eliminar el rol principal Admin.")
+        cursor.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = ?", (existing["name"],))
+        cnt = int(cursor.fetchone()["cnt"] or 0)
+        if cnt > 0:
+            raise HTTPException(status_code=400, detail=f"No se puede eliminar el rol porque tiene {cnt} usuario(s) asignado(s).")
+        cursor.execute("DELETE FROM roles WHERE id = ?", (id,))
+        conn.commit()
+        return {"message": "Rol eliminado correctamente."}
+    finally:
+        conn.close()
 
 @app.get("/api/me")
 def get_me(request: Request):

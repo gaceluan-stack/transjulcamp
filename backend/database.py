@@ -64,6 +64,8 @@ class PostgresCursorWrapper:
                 query = query.rstrip().rstrip(";") + " ON CONFLICT (guide_number) DO NOTHING;"
             elif "SCHEDULES" in q_upper:
                 query = query.rstrip().rstrip(";") + " ON CONFLICT (id) DO NOTHING;"
+            elif "ROLES" in q_upper:
+                query = query.rstrip().rstrip(";") + " ON CONFLICT (name) DO NOTHING;"
                 
         # Translate ADD COLUMN to ADD COLUMN IF NOT EXISTS
         if "ADD COLUMN" in query.upper() and "IF NOT EXISTS" not in query.upper():
@@ -287,13 +289,31 @@ def init_db():
     );
     """)
 
-    # 7. Users
+    # 7. Roles (Dynamic RBAC)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        description TEXT DEFAULT '',
+        can_dashboard INTEGER DEFAULT 1,
+        can_ocr INTEGER DEFAULT 1,
+        can_planning INTEGER DEFAULT 1,
+        can_reports INTEGER DEFAULT 1,
+        can_approvals INTEGER DEFAULT 0,
+        can_sri INTEGER DEFAULT 0,
+        can_collections INTEGER DEFAULT 0,
+        can_catalogues INTEGER DEFAULT 0,
+        can_infra INTEGER DEFAULT 0
+    );
+    """)
+
+    # 8. Users
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL UNIQUE,
         password TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('Admin', 'Supervisor', 'Facturador'))
+        role TEXT NOT NULL
     );
     """)
 
@@ -342,9 +362,15 @@ def init_db():
 
     conn.commit()
 
-    # 10. Enable Row Level Security (RLS) on PostgreSQL
+    # 10. Drop legacy CHECK constraint on users.role and enable RLS on PostgreSQL
     if isinstance(conn, PostgresConnectionWrapper):
-        tables = ["drivers", "machinery", "contacts", "invoices", "work_guides", "products", "users", "schedules"]
+        try:
+            cursor.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+
+        tables = ["drivers", "machinery", "contacts", "invoices", "work_guides", "products", "users", "roles", "schedules"]
         for table in tables:
             try:
                 cursor.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;")
@@ -415,6 +441,17 @@ def seed_data(conn):
     VALUES (?, ?, ?, ?, ?, ?)
     """, machinery)
 
+    # Seed Roles (keep built-in roles available)
+    roles = [
+        ("Admin", "Control total del sistema", 1, 1, 1, 1, 1, 1, 1, 1, 1),
+        ("Supervisor", "Aprobación de pre-facturas, guías y reportes", 1, 1, 1, 1, 1, 0, 0, 0, 0),
+        ("Facturador", "Emisión SRI, facturación y cobros de cartera", 1, 1, 1, 1, 0, 1, 1, 0, 0),
+    ]
+    cursor.executemany("""
+    INSERT OR IGNORE INTO roles (name, description, can_dashboard, can_ocr, can_planning, can_reports, can_approvals, can_sri, can_collections, can_catalogues, can_infra)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, roles)
+
     # Seed Users (keep login accounts available)
     users = [
         ("admin", "admin123", "Admin"),
@@ -435,6 +472,8 @@ def seed_data(conn):
             ("invoices_id_seq", "invoices"),
             ("work_guides_id_seq", "work_guides"),
             ("schedules_id_seq", "schedules"),
+            ("roles_id_seq", "roles"),
+            ("users_id_seq", "users"),
         ]:
             cursor.execute(
                 f"SELECT setval('{seq_name}', COALESCE((SELECT MAX(id) FROM {tbl_name}), 1), (SELECT COUNT(*) > 0 FROM {tbl_name}));"

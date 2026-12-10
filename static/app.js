@@ -10,6 +10,8 @@ let state = {
     drivers: [],
     machinery: [],
     products: [],
+    users: [],
+    roles: [],
     guides: [],
     invoices: [],
     kpis: {},
@@ -90,13 +92,21 @@ document.addEventListener("DOMContentLoaded", () => {
             sessionStorage.setItem("token", res.token);
             sessionStorage.setItem("username", res.username);
             sessionStorage.setItem("role", res.role);
+            sessionStorage.setItem("permissions", JSON.stringify(res.permissions || {}));
 
             // Verify session and load app
             checkAuth();
             await refreshAllData();
             
-            // Go to dashboard
-            switchTab("dashboard");
+            // Go to first allowed tab (prefer dashboard if allowed)
+            const perms = getCurrentPermissions();
+            if (perms.can_dashboard) {
+                switchTab("dashboard");
+            } else {
+                const firstVisible = Array.from(document.querySelectorAll(".sidebar-menu .menu-item"))
+                    .find(el => el.style.display !== "none");
+                switchTab(firstVisible ? firstVisible.dataset.tab : "dashboard");
+            }
             formLogin.reset();
 
         } catch (err) {
@@ -133,6 +143,36 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 });
 
+function getCurrentPermissions() {
+    const role = sessionStorage.getItem("role") || "";
+    try {
+        const raw = sessionStorage.getItem("permissions");
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && Object.keys(parsed).length > 0) return parsed;
+        }
+    } catch (_) {}
+    if (role === "Admin") {
+        return {
+            can_dashboard: true, can_ocr: true, can_planning: true, can_reports: true,
+            can_approvals: true, can_sri: true, can_collections: true, can_catalogues: true, can_infra: true
+        };
+    }
+    if (role === "Supervisor") {
+        return {
+            can_dashboard: true, can_ocr: true, can_planning: true, can_reports: true,
+            can_approvals: true, can_sri: false, can_collections: false, can_catalogues: false, can_infra: false
+        };
+    }
+    if (role === "Facturador") {
+        return {
+            can_dashboard: true, can_ocr: true, can_planning: true, can_reports: true,
+            can_approvals: false, can_sri: true, can_collections: true, can_catalogues: false, can_infra: false
+        };
+    }
+    return { can_dashboard: true };
+}
+
 // Authentication and RBAC Verification
 function checkAuth() {
     const token = sessionStorage.getItem("token");
@@ -155,37 +195,38 @@ function checkAuth() {
         document.getElementById("sidebar-user-name").textContent = username;
         document.getElementById("sidebar-user-role").textContent = role;
 
-        // Apply Role-Based Access Control (RBAC)
-        applyRBAC(role);
+        // Apply Dynamic Role-Based Access Control (RBAC)
+        applyRBAC(role, getCurrentPermissions());
     }
 }
 
-function applyRBAC(role) {
-    const btnCollections = document.getElementById("btn-tab-collections");
-    const btnApprovals = document.getElementById("btn-tab-approvals");
-    const btnCatalogues = document.getElementById("btn-tab-catalogues");
-    const btnInfra = document.getElementById("btn-tab-infra");
+function applyRBAC(role, permissions) {
+    const perms = permissions || getCurrentPermissions();
+    const tabRules = {
+        dashboard: Boolean(perms.can_dashboard),
+        ocr: Boolean(perms.can_ocr),
+        planning: Boolean(perms.can_planning),
+        reports: Boolean(perms.can_reports),
+        approvals: Boolean(perms.can_approvals || perms.can_sri),
+        collections: Boolean(perms.can_collections),
+        catalogues: Boolean(perms.can_catalogues || role === "Admin"),
+        infra: Boolean(perms.can_infra || role === "Admin")
+    };
 
-    // Reset visibility
-    btnCollections.style.display = "flex";
-    btnApprovals.style.display = "flex";
-    btnCatalogues.style.display = "flex";
-    if (btnInfra) btnInfra.style.display = role === "Admin" ? "flex" : "none";
+    Object.entries(tabRules).forEach(([tab, allowed]) => {
+        const btn = document.getElementById(`btn-tab-${tab}`);
+        if (btn) btn.style.display = allowed ? "flex" : "none";
+    });
 
-    // Supervisor restrictions
-    if (role === "Supervisor") {
-        btnCollections.style.display = "none";
-        btnCatalogues.style.display = "none";
-        if (state.activeTab === "collections" || state.activeTab === "catalogues" || state.activeTab === "infra") {
-            switchTab("dashboard");
-        }
-    }
-    // Facturador restrictions
-    else if (role === "Facturador") {
-        btnCatalogues.style.display = "none";
-        if (state.activeTab === "catalogues" || state.activeTab === "infra") {
-            switchTab("dashboard");
-        }
+    // Subtabs inside Aprobaciones / SRI
+    const tabApproval = document.getElementById("tab-invoices-approval");
+    const tabSri = document.getElementById("tab-invoices-sri");
+    if (tabApproval) tabApproval.style.display = (perms.can_approvals || perms.can_sri) ? "inline-flex" : "none";
+    if (tabSri) tabSri.style.display = perms.can_sri ? "inline-flex" : "none";
+
+    if (tabRules[state.activeTab] === false) {
+        const firstAllowed = Object.keys(tabRules).find(k => tabRules[k]);
+        if (firstAllowed) switchTab(firstAllowed);
     }
 }
 
@@ -193,7 +234,11 @@ function applyRBAC(role) {
 async function refreshAllData() {
     if (!sessionStorage.getItem("token")) return;
     try {
-        const [contacts, drivers, machinery, products, guides, invoices, kpis, chartsData, schedules] = await Promise.all([
+        const perms = getCurrentPermissions();
+        const role = sessionStorage.getItem("role");
+        const canManageUsers = Boolean(perms.can_catalogues || role === "Admin");
+
+        const [contacts, drivers, machinery, products, guides, invoices, kpis, chartsData, schedules, users, roles] = await Promise.all([
             fetchAPI("/contacts"),
             fetchAPI("/drivers"),
             fetchAPI("/machinery"),
@@ -202,7 +247,9 @@ async function refreshAllData() {
             fetchAPI("/invoices"),
             fetchAPI("/dashboard/kpis"),
             fetchAPI("/dashboard/charts"),
-            fetchAPI("/schedules")
+            fetchAPI("/schedules"),
+            canManageUsers ? fetchAPI("/users").catch(() => []) : Promise.resolve([]),
+            canManageUsers ? fetchAPI("/roles").catch(() => []) : Promise.resolve([])
         ]);
 
         state.contacts = contacts;
@@ -214,18 +261,23 @@ async function refreshAllData() {
         state.kpis = kpis;
         state.chartsData = chartsData;
         state.schedules = schedules;
+        state.users = users || [];
+        state.roles = roles || [];
         
         state.gridGuides = [...guides]; // copy for grid filtering/sorting
 
         // Populate dropdown lists in forms
         populateDropdowns();
+        populateUserRoleSelect();
         
         // Update Alert Badge (unbilled guides & pending approvals)
         updateAlertBadges();
 
-        // Render planning calendar if current tab is planning
+        // Render planning calendar or catalogues if active
         if (state.activeTab === "planning") {
             renderPlanningCalendar();
+        } else if (state.activeTab === "catalogues") {
+            renderCataloguesTables();
         }
 
         // Disable waking loader overlay once app is successfully loaded
@@ -1846,17 +1898,18 @@ function renderApprovalsTables() {
 
             const tr = document.createElement("tr");
             const role = sessionStorage.getItem("role");
+            const perms = getCurrentPermissions();
             
             let actionsHtml = `<button class="btn btn-outline btn-sm" onclick="openEditInvoiceModal(${inv.id})"><i class="fa-solid fa-pen"></i> Editar</button>`;
             
-            if (role === "Admin" || role === "Supervisor") {
+            if (perms.can_approvals) {
                 actionsHtml += `
                     <button class="btn btn-emerald btn-sm" onclick="handleInvoiceApproval(${inv.id}, 'Aprobada')"><i class="fa-solid fa-check"></i> Aprobar</button>
                     <button class="btn btn-danger btn-sm" onclick="handleInvoiceRejection(${inv.id})"><i class="fa-solid fa-xmark"></i> Rechazar</button>
                 `;
             }
             
-            if (role === "Admin" || role === "Facturador") {
+            if (perms.can_sri || perms.can_catalogues || role === "Admin") {
                 actionsHtml += `<button class="btn btn-danger btn-sm" onclick="handleInvoiceDelete(${inv.id})"><i class="fa-solid fa-trash"></i> Eliminar</button>`;
             }
 
@@ -2418,6 +2471,16 @@ function initCataloguesModule() {
     document.getElementById("form-client").addEventListener("submit", handleClientSave);
     document.getElementById("btn-client-reset").addEventListener("click", resetClientForm);
 
+    const formUser = document.getElementById("form-user");
+    const btnUserReset = document.getElementById("btn-user-reset");
+    if (formUser) formUser.addEventListener("submit", handleUserSave);
+    if (btnUserReset) btnUserReset.addEventListener("click", resetUserForm);
+
+    const formRole = document.getElementById("form-role");
+    const btnRoleReset = document.getElementById("btn-role-reset");
+    if (formRole) formRole.addEventListener("submit", handleRoleSave);
+    if (btnRoleReset) btnRoleReset.addEventListener("click", resetRoleForm);
+
     // 3. Machinery catalog status filter
     const statusFilter = document.getElementById("catalog-machinery-status-filter");
     if (statusFilter) {
@@ -2523,6 +2586,8 @@ function renderCataloguesTables() {
             clientTbody.appendChild(tr);
         });
     }
+
+    renderUsersAndRolesTables();
 }
 
 // PRODUCTS CRUD HANDLERS
@@ -2799,6 +2864,227 @@ function resetClientForm() {
     document.getElementById("client-id-input").value = "";
     document.getElementById("form-client").reset();
     document.getElementById("client-form-title").textContent = "Agregar Nuevo Cliente";
+}
+
+// USERS & ROLES CRUD HANDLERS
+const ROLE_PERM_LABELS = [
+    ["can_dashboard", "Dashboard"],
+    ["can_ocr", "OCR"],
+    ["can_planning", "Planif."],
+    ["can_reports", "Reportes"],
+    ["can_approvals", "Aprobar"],
+    ["can_sri", "SRI"],
+    ["can_collections", "Cobros"],
+    ["can_catalogues", "Catálogos/Usr"],
+    ["can_infra", "Infra"]
+];
+
+function populateUserRoleSelect() {
+    const sel = document.getElementById("user-role");
+    if (!sel) return;
+    const current = sel.value;
+    sel.innerHTML = '<option value="">-- Seleccione un rol --</option>';
+    (state.roles || []).forEach(r => {
+        const opt = document.createElement("option");
+        opt.value = r.name;
+        opt.textContent = r.name;
+        sel.appendChild(opt);
+    });
+    if (current) sel.value = current;
+}
+
+function renderUsersAndRolesTables() {
+    populateUserRoleSelect();
+
+    const usersTbody = document.getElementById("tbl-users-body");
+    if (usersTbody) {
+        usersTbody.innerHTML = "";
+        (state.users || []).forEach(u => {
+            const tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td><strong>${u.username}</strong></td>
+                <td><span class="status-badge info">${u.role}</span></td>
+                <td>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn btn-outline btn-sm" onclick="editUser(${u.id})"><i class="fa-solid fa-pen"></i></button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteUser(${u.id})"><i class="fa-solid fa-trash"></i></button>
+                    </div>
+                </td>
+            `;
+            usersTbody.appendChild(tr);
+        });
+    }
+
+    const rolesTbody = document.getElementById("tbl-roles-body");
+    if (rolesTbody) {
+        rolesTbody.innerHTML = "";
+        (state.roles || []).forEach(r => {
+            const pills = ROLE_PERM_LABELS
+                .filter(([key]) => Boolean(r[key]))
+                .map(([, label]) => `<span class="perm-pill">${label}</span>`)
+                .join("");
+            const tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td><strong>${r.name}</strong></td>
+                <td>${r.description || "--"}</td>
+                <td><div class="perm-pills">${pills || '<span class="text-muted">Sin permisos</span>'}</div></td>
+                <td class="text-center">${r.user_count || 0}</td>
+                <td>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn btn-outline btn-sm" onclick="editRole(${r.id})"><i class="fa-solid fa-pen"></i></button>
+                        ${r.name === "Admin" ? "" : `<button class="btn btn-danger btn-sm" onclick="deleteRole(${r.id})"><i class="fa-solid fa-trash"></i></button>`}
+                    </div>
+                </td>
+            `;
+            rolesTbody.appendChild(tr);
+        });
+    }
+}
+
+async function handleUserSave(e) {
+    e.preventDefault();
+    const id = document.getElementById("user-id").value;
+    const username = document.getElementById("user-username").value.trim();
+    const password = document.getElementById("user-password").value;
+    const role = document.getElementById("user-role").value;
+
+    if (!id && !password) {
+        alert("Debe ingresar una contraseña para crear un usuario nuevo.");
+        return;
+    }
+
+    const payload = { username, role, password };
+    try {
+        if (id) {
+            await fetchAPI(`/users/${id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await fetchAPI("/users", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+        }
+        alert("Usuario guardado con éxito.");
+        resetUserForm();
+        await refreshAllData();
+        renderCataloguesTables();
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+function editUser(id) {
+    const u = (state.users || []).find(item => item.id === id);
+    if (!u) return;
+    document.getElementById("user-id").value = u.id;
+    document.getElementById("user-username").value = u.username;
+    document.getElementById("user-password").value = "";
+    document.getElementById("user-role").value = u.role;
+    document.getElementById("user-form-title").textContent = "Editar Usuario";
+    const reqMark = document.getElementById("user-password-req");
+    if (reqMark) reqMark.style.display = "none";
+}
+
+async function deleteUser(id) {
+    if (!confirm("¿Está seguro de eliminar este usuario?")) return;
+    try {
+        await fetchAPI(`/users/${id}`, { method: "DELETE" });
+        await refreshAllData();
+        renderCataloguesTables();
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+function resetUserForm() {
+    document.getElementById("user-id").value = "";
+    document.getElementById("form-user").reset();
+    document.getElementById("user-form-title").textContent = "Crear Nuevo Usuario";
+    const reqMark = document.getElementById("user-password-req");
+    if (reqMark) reqMark.style.display = "inline";
+}
+
+async function handleRoleSave(e) {
+    e.preventDefault();
+    const id = document.getElementById("role-id").value;
+    const payload = {
+        name: document.getElementById("role-name").value.trim(),
+        description: document.getElementById("role-desc").value.trim(),
+        can_dashboard: document.getElementById("role-can-dashboard").checked,
+        can_ocr: document.getElementById("role-can-ocr").checked,
+        can_planning: document.getElementById("role-can-planning").checked,
+        can_reports: document.getElementById("role-can-reports").checked,
+        can_approvals: document.getElementById("role-can-approvals").checked,
+        can_sri: document.getElementById("role-can-sri").checked,
+        can_collections: document.getElementById("role-can-collections").checked,
+        can_catalogues: document.getElementById("role-can-catalogues").checked,
+        can_infra: document.getElementById("role-can-infra").checked
+    };
+
+    try {
+        if (id) {
+            await fetchAPI(`/roles/${id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await fetchAPI("/roles", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+        }
+        alert("Rol guardado con éxito.");
+        resetRoleForm();
+        await refreshAllData();
+        renderCataloguesTables();
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+function editRole(id) {
+    const r = (state.roles || []).find(item => item.id === id);
+    if (!r) return;
+    document.getElementById("role-id").value = r.id;
+    const nameInput = document.getElementById("role-name");
+    nameInput.value = r.name;
+    nameInput.readOnly = r.name === "Admin";
+    document.getElementById("role-desc").value = r.description || "";
+    document.getElementById("role-can-dashboard").checked = Boolean(r.can_dashboard);
+    document.getElementById("role-can-ocr").checked = Boolean(r.can_ocr);
+    document.getElementById("role-can-planning").checked = Boolean(r.can_planning);
+    document.getElementById("role-can-reports").checked = Boolean(r.can_reports);
+    document.getElementById("role-can-approvals").checked = Boolean(r.can_approvals);
+    document.getElementById("role-can-sri").checked = Boolean(r.can_sri);
+    document.getElementById("role-can-collections").checked = Boolean(r.can_collections);
+    document.getElementById("role-can-catalogues").checked = Boolean(r.can_catalogues);
+    document.getElementById("role-can-infra").checked = Boolean(r.can_infra);
+    document.getElementById("role-form-title").textContent = "Editar Rol";
+}
+
+async function deleteRole(id) {
+    if (!confirm("¿Está seguro de eliminar este rol?")) return;
+    try {
+        await fetchAPI(`/roles/${id}`, { method: "DELETE" });
+        await refreshAllData();
+        renderCataloguesTables();
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+function resetRoleForm() {
+    document.getElementById("role-id").value = "";
+    document.getElementById("form-role").reset();
+    const nameInput = document.getElementById("role-name");
+    if (nameInput) nameInput.readOnly = false;
+    document.getElementById("role-form-title").textContent = "Crear Nuevo Rol";
 }
 
 

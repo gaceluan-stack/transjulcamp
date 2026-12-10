@@ -18,6 +18,7 @@ import psycopg2
 # Ordered so that parent tables come before the tables that reference them.
 # restore.py relies on this order (inserts forward, deletes in reverse).
 TABLES = [
+    "roles",
     "users",
     "contacts",
     "drivers",

@@ -32,7 +32,7 @@
             <form id="form-login">
                 <div class="form-group">
                     <label for="login-username">Usuario</label>
-                    <input type="text" id="login-username" required placeholder="Ej: supervisor">
+                    <input type="text" id="login-username" required placeholder="Ingrese su usuario">
                 </div>
                 <div class="form-group">
                     <label for="login-password">Contraseña</label>
@@ -43,12 +43,6 @@
                 </div>
                 <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; margin-top: 10px;">Iniciar Sesión</button>
             </form>
-            <div class="login-credits">
-                <p>Credenciales demo:</p>
-                <small>admin / admin123 (Administrador)</small><br>
-                <small>supervisor / super123 (Supervisor)</small><br>
-                <small>facturador / fact123 (Facturador)</small>
-            </div>
         </div>
     </div>
 
@@ -752,6 +746,9 @@
                         <button class="sub-tab-btn" data-subtab="crud-clients" id="tab-crud-clients">
                             <i class="fa-solid fa-address-card"></i> Control de Clientes (SRI)
                         </button>
+                        <button class="sub-tab-btn" data-subtab="crud-users" id="tab-crud-users">
+                            <i class="fa-solid fa-user-shield"></i> Usuarios y Roles
+                        </button>
                     </div>
 
                     <!-- SUB-VIEW 6A: Productos con Calculadora de Márgenes -->
@@ -1029,6 +1026,121 @@
                                             </tr>
                                         </thead>
                                         <tbody id="tbl-clients-body">
+                                            <!-- Dynamic rows -->
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SUB-VIEW 6E: Usuarios y Roles -->
+                    <div id="subview-crud-users" class="subtab-panel">
+                        <div class="catalogues-layout" style="margin-bottom: 24px;">
+                            <div class="form-side card">
+                                <div class="card-header">
+                                    <h3 id="user-form-title">Crear Nuevo Usuario</h3>
+                                </div>
+                                <div class="card-body">
+                                    <form id="form-user">
+                                        <input type="hidden" id="user-id">
+                                        <div class="form-group">
+                                            <label for="user-username">Usuario <span class="required">*</span></label>
+                                            <input type="text" id="user-username" required placeholder="Ej: jperez">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="user-password">Contraseña <span class="required" id="user-password-req">*</span></label>
+                                            <input type="password" id="user-password" placeholder="Obligatoria al crear; dejar vacía al editar">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="user-role">Rol Asignado <span class="required">*</span></label>
+                                            <select id="user-role" required>
+                                                <option value="">-- Seleccione un rol --</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-actions">
+                                            <button type="button" class="btn btn-outline" id="btn-user-reset">Limpiar</button>
+                                            <button type="submit" class="btn btn-primary" id="btn-user-save">Guardar Usuario</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <div class="table-side card">
+                                <div class="card-header">
+                                    <h3>Usuarios del Sistema</h3>
+                                </div>
+                                <div class="card-body">
+                                    <table class="grid-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Usuario</th>
+                                                <th>Rol</th>
+                                                <th>Acciones</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="tbl-users-body">
+                                            <!-- Dynamic rows -->
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="catalogues-layout">
+                            <div class="form-side card">
+                                <div class="card-header">
+                                    <h3 id="role-form-title">Crear Nuevo Rol</h3>
+                                </div>
+                                <div class="card-body">
+                                    <form id="form-role">
+                                        <input type="hidden" id="role-id">
+                                        <div class="form-group">
+                                            <label for="role-name">Nombre del Rol <span class="required">*</span></label>
+                                            <input type="text" id="role-name" required placeholder="Ej: Bodeguero">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="role-desc">Descripción</label>
+                                            <input type="text" id="role-desc" placeholder="Breve descripción de responsabilidades">
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Permisos de Acceso</label>
+                                            <div class="permissions-grid">
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-dashboard" checked> Dashboard</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-ocr" checked> Carga Guías & OCR</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-planning" checked> Planificación</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-reports" checked> Reportes & Pre-facturas</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-approvals"> Aprobar / Rechazar Facturas</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-sri"> Emisión SRI</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-collections"> Cobros & Cartera</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-catalogues"> Catálogos y Usuarios</label>
+                                                <label class="checkbox-label"><input type="checkbox" id="role-can-infra"> Infraestructura Cloud</label>
+                                            </div>
+                                        </div>
+                                        <div class="form-actions">
+                                            <button type="button" class="btn btn-outline" id="btn-role-reset">Limpiar</button>
+                                            <button type="submit" class="btn btn-primary" id="btn-role-save">Guardar Rol</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <div class="table-side card">
+                                <div class="card-header">
+                                    <h3>Roles y Permisos</h3>
+                                </div>
+                                <div class="card-body">
+                                    <table class="grid-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Rol</th>
+                                                <th>Descripción</th>
+                                                <th>Permisos</th>
+                                                <th class="text-center">Usuarios</th>
+                                                <th>Acciones</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="tbl-roles-body">
                                             <!-- Dynamic rows -->
                                         </tbody>
                                     </table>
