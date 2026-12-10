@@ -3,6 +3,7 @@ import shutil
 import sqlite3
 import random
 import psycopg2
+from urllib.parse import quote, unquote
 from datetime import datetime, timezone
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -181,13 +182,13 @@ async def db_session_middleware(request: Request, call_next):
         if not auth_header or not auth_header.startswith("Bearer "):
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=401, content={"detail": "No autorizado. Inicie sesión."})
-        token = auth_header.split(" ")[1]
+        token = auth_header[len("Bearer "):].strip()
         
         if not token.startswith("mock-token-"):
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=401, content={"detail": "Token de sesión inválido."})
             
-        raw_payload = token[len("mock-token-"):]
+        raw_payload = unquote(token[len("mock-token-"):])
         if "::" in raw_payload:
             parts = raw_payload.split("::", 1)
         else:
@@ -291,7 +292,7 @@ def login(payload: LoginSchema):
     finally:
         conn.close()
         
-    token = f"mock-token-{user['username']}::{user['role']}"
+    token = "mock-token-" + quote(f"{user['username']}::{user['role']}", safe=":-_")
     return {
         "token": token,
         "username": user["username"],
