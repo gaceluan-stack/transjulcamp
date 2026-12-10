@@ -121,6 +121,7 @@ document.addEventListener("DOMContentLoaded", () => {
     initCollectionsModule();
     initCataloguesModule();
     initPlanningModule();
+    initInfraModule();
     initKPIClickHandlers();
 
     // Check session on load
@@ -163,24 +164,26 @@ function applyRBAC(role) {
     const btnCollections = document.getElementById("btn-tab-collections");
     const btnApprovals = document.getElementById("btn-tab-approvals");
     const btnCatalogues = document.getElementById("btn-tab-catalogues");
+    const btnInfra = document.getElementById("btn-tab-infra");
 
     // Reset visibility
     btnCollections.style.display = "flex";
     btnApprovals.style.display = "flex";
     btnCatalogues.style.display = "flex";
+    if (btnInfra) btnInfra.style.display = role === "Admin" ? "flex" : "none";
 
     // Supervisor restrictions
     if (role === "Supervisor") {
         btnCollections.style.display = "none";
         btnCatalogues.style.display = "none";
-        if (state.activeTab === "collections" || state.activeTab === "catalogues") {
+        if (state.activeTab === "collections" || state.activeTab === "catalogues" || state.activeTab === "infra") {
             switchTab("dashboard");
         }
     }
     // Facturador restrictions
     else if (role === "Facturador") {
         btnCatalogues.style.display = "none";
-        if (state.activeTab === "catalogues") {
+        if (state.activeTab === "catalogues" || state.activeTab === "infra") {
             switchTab("dashboard");
         }
     }
@@ -432,6 +435,8 @@ function switchTab(tabName) {
         renderCataloguesTables();
     } else if (tabName === "planning") {
         renderPlanningCalendar();
+    } else if (tabName === "infra") {
+        loadInfraDashboard();
     }
 }
 
@@ -3178,3 +3183,145 @@ String.prototype.zfill = function(size) {
     while (s.length < size) s = "0" + s;
     return s;
 };
+
+// ==========================================================================
+// MODULE 8: Infraestructura & Consumo Cloud (Solo Admin)
+// ==========================================================================
+
+function initInfraModule() {
+    const btnRefresh = document.getElementById("btn-infra-refresh");
+    const btnBackup = document.getElementById("btn-infra-backup-now");
+    if (btnRefresh) btnRefresh.addEventListener("click", loadInfraDashboard);
+    if (btnBackup) btnBackup.addEventListener("click", triggerManualBackup);
+}
+
+function setInfraProgressBar(elementId, percent) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+    el.style.width = `${clamped}%`;
+    el.classList.remove("warn", "danger");
+    if (clamped >= 85) el.classList.add("danger");
+    else if (clamped >= 60) el.classList.add("warn");
+}
+
+function formatInfraTimestamp(isoStr) {
+    if (!isoStr) return "--";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return isoStr;
+    return d.toLocaleString("es-EC", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+}
+
+async function loadInfraDashboard() {
+    const tblTables = document.getElementById("tbl-infra-tables");
+    const tblBackups = document.getElementById("tbl-infra-backups");
+    if (!tblTables || !tblBackups) return;
+
+    try {
+        const data = await fetchAPI("/infra/status");
+        const db = data.database || {};
+        const cr = data.cloud_run || {};
+        const bk = data.backups || {};
+
+        // 1. Database KPI
+        const dbSize = Number(db.size_mb || 0).toFixed(2);
+        const dbLimit = Number(db.limit_mb || 500);
+        const dbPct = Number(db.percent_used || 0);
+        document.getElementById("kpi-infra-db-size").textContent = `${dbSize} / ${dbLimit} MB`;
+        document.getElementById("kpi-infra-db-sub").textContent = `${db.engine || "BD"} · ${dbPct}% usado · ${db.connections || 0} conexiones`;
+        setInfraProgressBar("bar-infra-db", dbPct);
+
+        // 2. Cloud Run CPU KPI
+        if (cr.available) {
+            const cpuHrs = Number(cr.cpu_hours_month || 0);
+            const cpuLim = Number(cr.cpu_limit_hours || 50);
+            const cpuPct = (cpuHrs / cpuLim) * 100;
+            document.getElementById("kpi-infra-cpu").textContent = `${cpuHrs.toFixed(2)} / ${cpuLim} h`;
+            document.getElementById("kpi-infra-cpu-sub").textContent = `${cr.config?.cpu || "1 vCPU"}, ${cr.config?.memory || "512 MiB"} · ${cr.config?.scaling || ""}`;
+            setInfraProgressBar("bar-infra-cpu", cpuPct);
+
+            const reqs = Number(cr.requests_month || 0);
+            const reqLim = Number(cr.requests_limit || 2000000);
+            const reqPct = (reqs / reqLim) * 100;
+            document.getElementById("kpi-infra-requests").textContent = reqs.toLocaleString("es-EC");
+            document.getElementById("kpi-infra-req-sub").textContent = `${reqPct.toFixed(2)}% de 2,000,000 gratis/mes`;
+            setInfraProgressBar("bar-infra-req", reqPct);
+        } else {
+            document.getElementById("kpi-infra-cpu").textContent = "No disp.";
+            document.getElementById("kpi-infra-cpu-sub").textContent = cr.note || "Métricas no disponibles";
+            setInfraProgressBar("bar-infra-cpu", 0);
+            document.getElementById("kpi-infra-requests").textContent = "No disp.";
+            document.getElementById("kpi-infra-req-sub").textContent = cr.config?.region ? `Región ${cr.config.region}` : "Sin datos";
+            setInfraProgressBar("bar-infra-req", 0);
+        }
+
+        // 3. Backups KPI
+        const items = bk.items || [];
+        if (bk.available && items.length > 0) {
+            document.getElementById("kpi-infra-last-backup").textContent = formatInfraTimestamp(items[0].created_at);
+            document.getElementById("kpi-infra-backup-sub").textContent = `${bk.count} respaldo(s) en ${bk.bucket}`;
+        } else if (bk.available) {
+            document.getElementById("kpi-infra-last-backup").textContent = "Sin respaldos";
+            document.getElementById("kpi-infra-backup-sub").textContent = `Bucket ${bk.bucket} vacío`;
+        } else {
+            document.getElementById("kpi-infra-last-backup").textContent = "No disp.";
+            document.getElementById("kpi-infra-backup-sub").textContent = bk.note || "Sin acceso a Cloud Storage";
+        }
+
+        // 4. Tables table
+        const tables = db.tables || [];
+        tblTables.innerHTML = tables.length
+            ? tables.map(t => `
+                <tr>
+                    <td><strong>${t.name}</strong></td>
+                    <td class="text-center">${Number(t.rows || 0).toLocaleString("es-EC")}</td>
+                    <td class="text-right">${Number(t.size_kb || 0).toFixed(1)} KB</td>
+                </tr>`).join("")
+            : `<tr><td colspan="3" class="text-center">Sin datos de tablas</td></tr>`;
+
+        // 5. Backups table
+        tblBackups.innerHTML = items.length
+            ? items.map(b => `
+                <tr>
+                    <td title="${b.path}"><code>${b.name}</code></td>
+                    <td>${formatInfraTimestamp(b.created_at)}</td>
+                    <td class="text-right">${Number(b.size_kb || 0).toFixed(2)} KB</td>
+                </tr>`).join("")
+            : `<tr><td colspan="3" class="text-center">${bk.available ? "Aún no hay respaldos guardados." : (bk.note || "No disponible")}</td></tr>`;
+
+        // Update external links if returned
+        if (data.links) {
+            if (data.links.supabase) document.getElementById("link-infra-supabase").href = data.links.supabase;
+            if (data.links.cloud_run) document.getElementById("link-infra-cloudrun").href = data.links.cloud_run;
+            if (data.links.billing) document.getElementById("link-infra-billing").href = data.links.billing;
+        }
+    } catch (err) {
+        tblTables.innerHTML = `<tr><td colspan="3" class="text-center">Error: ${err.message}</td></tr>`;
+        tblBackups.innerHTML = `<tr><td colspan="3" class="text-center">Error al consultar respaldos</td></tr>`;
+    }
+}
+
+async function triggerManualBackup() {
+    const btn = document.getElementById("btn-infra-backup-now");
+    if (!btn) return;
+    const originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Respaldando...';
+    try {
+        const res = await fetchAPI("/infra/backup-now", { method: "POST" });
+        const bk = res.backup || {};
+        alert(`Respaldo completado con éxito:\n${bk.blob_name || ""} (${bk.bytes || 0} bytes)`);
+        await loadInfraDashboard();
+    } catch (err) {
+        alert(`No se pudo completar el respaldo: ${err.message}`);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+    }
+}

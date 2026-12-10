@@ -2,13 +2,13 @@ name: Keep Alive Backend
 
 on:
   schedule:
-    - cron: '*/10 * * * *' # Runs every 10 minutes
+    - cron: '0 12 * * *' # Runs once daily at 12:00 UTC (7:00 AM Ecuador) to keep Supabase active
   workflow_dispatch: # Allows manual trigger from GitHub UI
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Render Backend
+      - name: Ping Cloud Run & Database Health
         run: |
-          curl -s -o /dev/null -w "%{http_code}" https://transjulcamp.onrender.com/health
+          curl -fsS https://transjulcamp-597359474183.us-central1.run.app/health

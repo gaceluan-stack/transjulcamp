@@ -3,15 +3,16 @@ import shutil
 import sqlite3
 import random
 import psycopg2
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Optional
 
-from backend.database import get_connection, init_db
+from backend.database import get_connection, init_db, PostgresConnectionWrapper, DATABASE_PATH
 from backend.ocr import analyze_guide_image
+from backend.backup import run_backup, TABLES as BACKUP_TABLES, BACKUP_PREFIX
 
 DBIntegrityError = (sqlite3.IntegrityError, psycopg2.IntegrityError)
 
@@ -182,12 +183,28 @@ async def db_session_middleware(request: Request, call_next):
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Supervisor no puede emitir al SRI."})
 
+        # 5. Block infrastructure & cloud monitoring endpoints for non-Admin
+        if path.startswith("/api/infra") and role != "Admin":
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=403, content={"detail": "Acceso denegado. Solo Admin puede acceder a Infraestructura."})
+
     response = await call_next(request)
     return response
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "service": "transjulcamp"}
+    conn = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1")
+        cursor.fetchone()
+        return {"status": "healthy", "service": "transjulcamp", "db": "ok"}
+    except Exception as exc:
+        return {"status": "degraded", "service": "transjulcamp", "db": "error", "detail": str(exc)}
+    finally:
+        if conn is not None:
+            conn.close()
 
 # --- AUTH ENDPOINTS ---
 
@@ -1206,6 +1223,196 @@ def delete_schedule(id: int):
         return {"message": "Schedule deleted successfully"}
     finally:
         conn.close()
+
+
+# --- INFRASTRUCTURE & CLOUD MONITORING (Admin Only) ---
+
+def _collect_database_stats():
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        tables = []
+        if isinstance(conn, PostgresConnectionWrapper):
+            cursor.execute("SELECT pg_database_size(current_database()) AS db_bytes;")
+            db_bytes = int(cursor.fetchone()["db_bytes"] or 0)
+            cursor.execute("SELECT count(*) AS cnt FROM pg_stat_activity;")
+            connections = int(cursor.fetchone()["cnt"] or 0)
+            for tbl in BACKUP_TABLES:
+                cursor.execute(f"SELECT count(*) AS cnt, pg_total_relation_size('{tbl}') AS bytes FROM {tbl};")
+                row = cursor.fetchone()
+                t_bytes = int(row["bytes"] or 0)
+                tables.append({
+                    "name": tbl,
+                    "rows": int(row["cnt"] or 0),
+                    "size_kb": round(t_bytes / 1024.0, 1),
+                })
+            size_mb = round(db_bytes / (1024.0 * 1024.0), 2)
+            limit_mb = 500.0
+            return {
+                "engine": "Supabase PostgreSQL",
+                "size_mb": size_mb,
+                "limit_mb": limit_mb,
+                "percent_used": round((size_mb / limit_mb) * 100.0, 2),
+                "connections": connections,
+                "tables": tables,
+            }
+        else:
+            db_bytes = os.path.getsize(DATABASE_PATH) if os.path.exists(DATABASE_PATH) else 0
+            for tbl in BACKUP_TABLES:
+                cursor.execute(f"SELECT count(*) AS cnt FROM {tbl};")
+                row = cursor.fetchone()
+                tables.append({
+                    "name": tbl,
+                    "rows": int(row["cnt"] or 0),
+                    "size_kb": 0.0,
+                })
+            size_mb = round(db_bytes / (1024.0 * 1024.0), 2)
+            return {
+                "engine": "SQLite Local",
+                "size_mb": size_mb,
+                "limit_mb": 500.0,
+                "percent_used": round((size_mb / 500.0) * 100.0, 2),
+                "connections": 1,
+                "tables": tables,
+            }
+    finally:
+        conn.close()
+
+
+def _collect_backup_stats():
+    bucket_name = os.getenv("BACKUP_BUCKET")
+    if not bucket_name:
+        return {"available": False, "bucket": None, "count": 0, "items": [], "note": "BACKUP_BUCKET no configurado."}
+    try:
+        from google.cloud import storage
+
+        blobs = list(storage.Client().list_blobs(bucket_name, prefix=BACKUP_PREFIX))
+        blobs = [b for b in blobs if not b.name.endswith("/")]
+        blobs.sort(key=lambda b: b.time_created or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        items = [
+            {
+                "name": b.name.split("/")[-1],
+                "path": f"gs://{bucket_name}/{b.name}",
+                "size_kb": round((b.size or 0) / 1024.0, 2),
+                "created_at": b.time_created.isoformat() if b.time_created else None,
+            }
+            for b in blobs[:10]
+        ]
+        return {
+            "available": True,
+            "bucket": bucket_name,
+            "count": len(blobs),
+            "items": items,
+            "note": None,
+        }
+    except Exception as exc:
+        return {"available": False, "bucket": bucket_name, "count": 0, "items": [], "note": str(exc)}
+
+
+def _sum_cloud_run_metric(client, project_id, service_name, metric_type, start_dt, end_dt):
+    from google.cloud import monitoring_v3
+
+    interval = monitoring_v3.TimeInterval(start_time=start_dt, end_time=end_dt)
+    flt = (
+        f'metric.type = "{metric_type}" '
+        f'AND resource.type = "cloud_run_revision" '
+        f'AND resource.labels.service_name = "{service_name}"'
+    )
+    total = 0.0
+    for series in client.list_time_series(
+        request={
+            "name": f"projects/{project_id}",
+            "filter": flt,
+            "interval": interval,
+            "view": monitoring_v3.ListTimeSeriesRequest.TimeSeriesView.FULL,
+        }
+    ):
+        for pt in series.points:
+            total += float(pt.value.double_value) + float(pt.value.int64_value)
+    return total
+
+
+def _collect_cloud_run_stats():
+    project_id = os.getenv("GCP_PROJECT_ID")
+    service_name = os.getenv("CLOUD_RUN_SERVICE", "transjulcamp")
+    config = {
+        "region": "us-central1",
+        "cpu": "1 vCPU",
+        "memory": "512 MiB",
+        "scaling": "0 - 2 instancias",
+    }
+    if not project_id:
+        return {
+            "available": False,
+            "service": service_name,
+            "project_id": None,
+            "requests_month": 0,
+            "requests_limit": 2000000,
+            "cpu_hours_month": 0.0,
+            "cpu_limit_hours": 50.0,
+            "config": config,
+            "note": "GCP_PROJECT_ID no configurado.",
+        }
+    try:
+        from google.cloud import monitoring_v3
+
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        client = monitoring_v3.MetricServiceClient()
+
+        requests_total = int(round(_sum_cloud_run_metric(
+            client, project_id, service_name, "run.googleapis.com/request_count", month_start, now
+        )))
+        billable_seconds = _sum_cloud_run_metric(
+            client, project_id, service_name, "run.googleapis.com/container/billable_instance_time", month_start, now
+        )
+        return {
+            "available": True,
+            "service": service_name,
+            "project_id": project_id,
+            "requests_month": requests_total,
+            "requests_limit": 2000000,
+            "cpu_hours_month": round(billable_seconds / 3600.0, 2),
+            "cpu_limit_hours": 50.0,
+            "config": config,
+            "note": None,
+        }
+    except Exception as exc:
+        return {
+            "available": False,
+            "service": service_name,
+            "project_id": project_id,
+            "requests_month": 0,
+            "requests_limit": 2000000,
+            "cpu_hours_month": 0.0,
+            "cpu_limit_hours": 50.0,
+            "config": config,
+            "note": str(exc),
+        }
+
+
+@app.get("/api/infra/status")
+def get_infra_status():
+    return {
+        "database": _collect_database_stats(),
+        "backups": _collect_backup_stats(),
+        "cloud_run": _collect_cloud_run_stats(),
+        "links": {
+            "supabase": "https://supabase.com/dashboard/project/mpafgxfhvaaznkhcmqpn",
+            "cloud_run": "https://console.cloud.google.com/run/detail/us-central1/transjulcamp/metrics?project=gen-lang-client-0797044467",
+            "billing": "https://console.cloud.google.com/billing/0101D4-8A24F9-446C05/reports?groupBy=project",
+        },
+    }
+
+
+@app.post("/api/infra/backup-now")
+def trigger_manual_backup():
+    try:
+        result = run_backup()
+        return {"message": "Respaldo completado en Google Cloud Storage.", "backup": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al crear respaldo: {exc}")
+
 
 # Mount Static Files (at the end so API endpoints take priority)
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")

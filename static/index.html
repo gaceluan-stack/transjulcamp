@@ -85,6 +85,9 @@
                 <a href="#" class="menu-item" data-tab="catalogues" id="btn-tab-catalogues">
                     <i class="fa-solid fa-folder-open"></i> <span>Catálogos & CRUDs</span>
                 </a>
+                <a href="#" class="menu-item" data-tab="infra" id="btn-tab-infra">
+                    <i class="fa-solid fa-server"></i> <span>Infraestructura</span>
+                </a>
             </nav>
             
             <div class="sidebar-footer">
@@ -1030,6 +1033,116 @@
                                         </tbody>
                                     </table>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- VIEW 8: INFRAESTRUCTURA & CONSUMO CLOUD -->
+                <section id="view-infra" class="tab-panel">
+                    <div class="view-header infra-header">
+                        <div>
+                            <h2>Infraestructura & Consumo Cloud</h2>
+                            <p>Indicadores en vivo de la base de datos Supabase, servidor Google Cloud Run, respaldos diarios y acceso a facturación.</p>
+                        </div>
+                        <div class="infra-actions">
+                            <button type="button" class="btn btn-outline btn-sm" id="btn-infra-refresh">
+                                <i class="fa-solid fa-rotate"></i> Actualizar
+                            </button>
+                            <button type="button" class="btn btn-primary btn-sm" id="btn-infra-backup-now">
+                                <i class="fa-solid fa-cloud-arrow-up"></i> Respaldar Ahora
+                            </button>
+                            <a href="https://supabase.com/dashboard/project/mpafgxfhvaaznkhcmqpn" target="_blank" rel="noopener" class="btn btn-outline btn-sm" id="link-infra-supabase">
+                                <i class="fa-solid fa-database"></i> Supabase
+                            </a>
+                            <a href="https://console.cloud.google.com/run/detail/us-central1/transjulcamp/metrics?project=gen-lang-client-0797044467" target="_blank" rel="noopener" class="btn btn-outline btn-sm" id="link-infra-cloudrun">
+                                <i class="fa-solid fa-chart-area"></i> Cloud Run
+                            </a>
+                            <a href="https://console.cloud.google.com/billing/0101D4-8A24F9-446C05/reports?groupBy=project" target="_blank" rel="noopener" class="btn btn-outline btn-sm" id="link-infra-billing">
+                                <i class="fa-solid fa-file-invoice-dollar"></i> Costos GCP
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="kpi-grid">
+                        <div class="kpi-card purple">
+                            <div class="kpi-icon"><i class="fa-solid fa-database"></i></div>
+                            <div class="kpi-details">
+                                <span class="kpi-title">Base de Datos</span>
+                                <h3 class="kpi-value" id="kpi-infra-db-size">--</h3>
+                                <div class="infra-progress-bar"><div class="infra-progress-fill" id="bar-infra-db" style="width: 0%;"></div></div>
+                                <span class="kpi-trend" id="kpi-infra-db-sub">Cargando estado...</span>
+                            </div>
+                        </div>
+
+                        <div class="kpi-card blue">
+                            <div class="kpi-icon"><i class="fa-solid fa-microchip"></i></div>
+                            <div class="kpi-details">
+                                <span class="kpi-title">CPU Cloud Run (Mes)</span>
+                                <h3 class="kpi-value" id="kpi-infra-cpu">--</h3>
+                                <div class="infra-progress-bar"><div class="infra-progress-fill" id="bar-infra-cpu" style="width: 0%;"></div></div>
+                                <span class="kpi-trend" id="kpi-infra-cpu-sub">Límite gratuito: 50 hrs/mes</span>
+                            </div>
+                        </div>
+
+                        <div class="kpi-card emerald">
+                            <div class="kpi-icon"><i class="fa-solid fa-bolt"></i></div>
+                            <div class="kpi-details">
+                                <span class="kpi-title">Peticiones (Mes)</span>
+                                <h3 class="kpi-value" id="kpi-infra-requests">--</h3>
+                                <div class="infra-progress-bar"><div class="infra-progress-fill" id="bar-infra-req" style="width: 0%;"></div></div>
+                                <span class="kpi-trend" id="kpi-infra-req-sub">Límite gratuito: 2M/mes</span>
+                            </div>
+                        </div>
+
+                        <div class="kpi-card orange">
+                            <div class="kpi-icon"><i class="fa-solid fa-shield-halved"></i></div>
+                            <div class="kpi-details">
+                                <span class="kpi-title">Último Respaldo</span>
+                                <h3 class="kpi-value" id="kpi-infra-last-backup">--</h3>
+                                <span class="kpi-trend" id="kpi-infra-backup-sub">Respaldo diario automático</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="dashboard-tables-grid">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Tablas en Base de Datos</h3>
+                            </div>
+                            <div class="card-body">
+                                <table class="simple-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Tabla</th>
+                                            <th class="text-center">Registros</th>
+                                            <th class="text-right">Tamaño</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tbl-infra-tables">
+                                        <tr><td colspan="3" class="text-center">Cargando...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Historial de Respaldos (Cloud Storage)</h3>
+                            </div>
+                            <div class="card-body">
+                                <table class="simple-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Archivo</th>
+                                            <th>Fecha</th>
+                                            <th class="text-right">Tamaño</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tbl-infra-backups">
+                                        <tr><td colspan="3" class="text-center">Cargando...</td></tr>
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
